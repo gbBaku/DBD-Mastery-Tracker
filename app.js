@@ -40,7 +40,7 @@ const MAPS=[
  ['The Subdivisions',['Hartshorne Mall']]
 ];
 const $=id=>document.getElementById(id),clone=x=>JSON.parse(JSON.stringify(x));
-const ids=list=>list.map(x=>x.id),byId=(list,id)=>list.find(x=>x.id===id),sample=(arr,n)=>{const a=[...arr];for(let i=a.length-1;i;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a.slice(0,n)};
+const ids=list=>list.map(x=>x.id),byId=(list,id)=>list.find(x=>x.id===id),sample=(arr,n)=>{const a=[...arr];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a.slice(0,n)};
 const isSurvivor=mode=>[MODES.TRACKER_SURVIVOR,MODES.PERK_SURVIVOR].includes(mode);
 const needsKiller=mode=>[MODES.TRACKER_KILLER,MODES.PERK_SINGLE].includes(mode);
 const isTracker=mode=>[MODES.TRACKER_SURVIVOR,MODES.TRACKER_KILLER].includes(mode);
@@ -72,7 +72,48 @@ function queueSave() {
  if (killerSummaryCache[mode]) killerSummaryCache[mode][state.killerId] = snapshot;
  pendingSave = pendingSave.then(() => storagePut(key, snapshot)).catch(console.error);
 }
-function totalGames(s=state){if(isTracker(s.mode))return TRACKER_WINDOW;if(s.mode===MODES.PERK_SURVIVOR)return Math.ceil(SURVIVOR_PERKS.length/4);if(s.mode===MODES.PERK_SINGLE)return Math.ceil(KILLER_PERKS.length/4);return KILLERS.length}
+const KILLSWITCH_KEY = 'dbdTrackerKillswitch';
+const KILLSWITCH_TYPES = {survivorPerk:'Survivor perks',killerPerk:'Killer perks',killer:'Killers'};
+let killswitches = {};
+try { killswitches = JSON.parse(localStorage.getItem(KILLSWITCH_KEY)) || {}; } catch {}
+
+function isKillswitched(type,id) {
+ return Array.isArray(killswitches[type]) && killswitches[type].includes(id);
+}
+function activePool(type) {
+ return ids(dataFor(type)).filter(id => !isKillswitched(type,id));
+}
+function availableTotal(type, used = []) {
+ return new Set([...activePool(type),...used]).size;
+}
+function rememberKillswitches(run, previous = []) {
+ const types = {
+  [MODES.PERK_SURVIVOR]: ['survivorPerk'],
+  [MODES.PERK_SINGLE]: ['killerPerk'],
+  [MODES.PERK_KILLER]: ['killer','killerPerk'],
+  [MODES.UNRESTRICTED_KILLER]: ['killer']
+ }[run.mode] || [];
+ const seen = new Map([...previous,...(run.killswitchHistory || [])].map(entry => [`${entry.type}:${entry.id}`,entry]));
+ for (const type of types) for (const id of ids(dataFor(type))) {
+  if (isKillswitched(type,id)) seen.set(`${type}:${id}`,{type,id});
+ }
+ if (run.mode === MODES.PERK_SINGLE && isKillswitched('killer',run.killerId)) {
+  seen.set(`killer:${run.killerId}`,{type:'killer',id:run.killerId});
+ }
+ run.killswitchHistory = [...seen.values()];
+}
+function totalGames(s = state) {
+ if (isTracker(s.mode)) return TRACKER_WINDOW;
+ if (s.mode === MODES.PERK_SURVIVOR || s.mode === MODES.PERK_SINGLE) {
+  const type = s.mode === MODES.PERK_SURVIVOR ? 'survivorPerk' : 'killerPerk';
+  return Math.ceil((availableTotal(type,s.usedPerks) + (s.blankSlotsUsed || 0))/4);
+ }
+ const killers = availableTotal('killer',s.usedKillers);
+ if (s.mode === MODES.PERK_KILLER) {
+  return Math.max(killers, Math.ceil((availableTotal('killerPerk',s.usedPerks)+(s.blankSlotsUsed||0))/4));
+ }
+ return killers;
+}
 function fresh(m,killerId=null,completedRuns=[],statsHistory=[]){const s={version:1,rarityScaleVersion:2,trackerWindowVersion:3,mode:m,killerId,stage:isTracker(m)?'result':'draft',history:[],statsHistory:clone(statsHistory),matches:[],score:0,personalBest:0,currentFourPointStreak:0,bestFourPointStreak:0,usedPerks:[],usedKillers:[],blankSlotsUsed:0,draft:null,build:null,resultMap:null,resultKiller:null,resultKillerPortraitMode:localStorage.getItem('dbdTrackerPortraitMode')==='1',resultAbandoned:false,undo:null,completedRuns:[...completedRuns],startedAt:new Date().toISOString()};if(!isTracker(m))makeDraft(s);return s}
 function maxWindowScore(matches=[],size=TRACKER_WINDOW){let sum=0,best=0;for(let i=0;i<matches.length;i++){sum+=Number(matches[i].value)||0;if(i>=size)sum-=Number(matches[i-size].value)||0;if(i>=size-1)best=Math.max(best,sum)}return best}
 function fourPointStreaks(matches=[]){let current=0,best=0;for(const match of matches){if(Number(match.value)===4){current++;best=Math.max(best,current)}else current=0}return {current,best}}
@@ -105,15 +146,11 @@ function rollItemPackage(id) {
 function rollKillerAddons() {
  return sample(KILLER_ADDON_POOL,2);
 }
-function totalSingleBlanks(){return (4-(KILLER_PERKS.length%4))%4}
-function totalKillerAllBlanks(){return Math.max(0,KILLERS.length*4-KILLER_PERKS.length)}
 function usesFlexibleBlanks(m=state?.mode){return [MODES.PERK_SURVIVOR,MODES.PERK_KILLER,MODES.PERK_SINGLE].includes(m)}
-function blankSlotsRemaining(s=state) {
- let total = 0;
- if (s.mode === MODES.PERK_SURVIVOR) total = totalGames(s)*4-SURVIVOR_PERKS.length;
- if (s.mode === MODES.PERK_SINGLE) total = totalSingleBlanks();
- if (s.mode === MODES.PERK_KILLER) total = totalKillerAllBlanks();
- return Math.max(0,total-(s.blankSlotsUsed||0));
+function blankSlotsRemaining(s = state) {
+ if (!usesFlexibleBlanks(s.mode)) return 0;
+ const type = s.mode === MODES.PERK_SURVIVOR ? 'survivorPerk' : 'killerPerk';
+ return Math.max(0,totalGames(s)*4 - availableTotal(type,s.usedPerks) - (s.blankSlotsUsed || 0));
 }
 
 function migrateSurvivorBlankDraft(s) {
@@ -128,12 +165,12 @@ function migrateSurvivorBlankDraft(s) {
 function perkRows(pool,count){const rows=[],available=[...pool];for(let i=0;i<count;i++){const options=sample(available.filter(id=>!rows.flat().includes(id)),Math.min(3,available.length));rows.push(options.length?options:sample(pool,Math.min(3,pool.length)));}return rows}
 function makeDraft(s=state){
  s.stage='draft';s.build=null;
- if(s.mode===MODES.UNRESTRICTED_KILLER){const pool=ids(KILLERS).filter(id=>!s.usedKillers.includes(id));s.draft={killers:sample(pool,Math.min(3,pool.length)),selectedKiller:null};return;}
- const perkType=s.mode===MODES.PERK_SURVIVOR?'survivorPerk':'killerPerk',all=ids(perkType==='survivorPerk'?SURVIVOR_PERKS:KILLER_PERKS),remaining=all.filter(id=>!s.usedPerks.includes(id)),required=Math.min(4,remaining.length),freeChoice=remaining.length<=12;
+ if(s.mode===MODES.UNRESTRICTED_KILLER){const pool=activePool('killer').filter(id=>!s.usedKillers.includes(id));s.draft={killers:sample(pool,Math.min(3,pool.length)),selectedKiller:null};return;}
+ const perkType=s.mode===MODES.PERK_SURVIVOR?'survivorPerk':'killerPerk',all=activePool(perkType),remaining=all.filter(id=>!s.usedPerks.includes(id)),required=Math.min(4,remaining.length),freeChoice=remaining.length<=12;
  const rowCount=usesFlexibleBlanks(s.mode)&&!freeChoice?4:required,rows=freeChoice?[]:perkRows(remaining,rowCount);
  s.draft={perkType,freeChoice,freeOptions:[...remaining],rows:clone(rows),initialRows:clone(rows),selected:freeChoice?[]:Array(rowCount).fill(null),selectedBlankRows:[],selectedBlankCount:0,required,blankRemaining:blankSlotsRemaining(s)};
  if(s.mode===MODES.PERK_SURVIVOR){s.draft.items=sample(ids(ITEMS).filter(id=>id!=='no-item'),3).map(rollItemPackage);s.draft.selectedItem=null;}
- if(s.mode===MODES.PERK_KILLER){const pool=ids(KILLERS).filter(id=>!s.usedKillers.includes(id));s.draft.killers=sample(pool,Math.min(3,pool.length)).map(id=>({id,addons:rollKillerAddons()}));s.draft.selectedKiller=null;}
+ if(s.mode===MODES.PERK_KILLER){const pool=eligibleDraftKillers(s);s.draft.killers=sample(pool,Math.min(3,pool.length)).map(id=>({id,addons:rollKillerAddons()}));s.draft.selectedKiller=null;}
  if(s.mode===MODES.PERK_SINGLE)s.draft.addons=rollKillerAddons();
 }
 function buildIcon(type,id,title=''){return `<span class="icon" title="${title||nameOf(type,id)}">${img(type,id)}</span>`}
@@ -207,7 +244,56 @@ function renderNav() {
  $('homeLogo').onclick = () => showPage('home');
 }
 
+function renderKillswitchSettings() {
+ const area = $('killswitchOptions');
+ if (area.childElementCount) return;
+ for (const [type,label] of Object.entries(KILLSWITCH_TYPES)) {
+  const group = document.createElement('details');
+  const title = document.createElement('summary');
+  const grid = document.createElement('div');
+  grid.className = 'killer-grid killswitch-grid';
+  const refresh = () => { title.textContent = `${label} · ${dataFor(type).length-activePool(type).length} disabled`; };
+  refresh();
+  group.append(title,grid);
+  group.ontoggle = () => {
+   if (!group.open || grid.childElementCount) return;
+   for (const {id,name} of dataFor(type)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'killer-choice killswitch-option';
+    button.innerHTML = img(type,id);
+    const caption = document.createElement('span');
+    caption.textContent = name;
+    button.append(caption);
+    const update = () => button.setAttribute('aria-pressed',String(isKillswitched(type,id)));
+    update();
+    button.onclick = () => {
+     if (storageBusy) return;
+     const disabled = new Set(killswitches[type] || []);
+     if (disabled.has(id)) disabled.delete(id);
+     else disabled.add(id);
+     killswitches[type] = [...disabled];
+     localStorage.setItem(KILLSWITCH_KEY,JSON.stringify(killswitches));
+     for (const [role,run] of Object.entries(activeRuns)) {
+      if (!run) continue;
+      rememberKillswitches(run);
+      const snapshot = clone(run), key = activeRoles[role];
+      if (trophySaveCache) trophySaveCache[key] = snapshot;
+      pendingSave = pendingSave.then(() => storagePut(key,snapshot)).catch(console.error);
+     }
+     update();
+     refresh();
+     renderHome();
+    };
+    grid.append(button);
+   }
+  };
+  area.append(group);
+ }
+}
+
 function renderHome() {
+ renderKillswitchSettings();
  $('viewStatistics').onclick = () => showPage('stats');
  $('exportFullBackup').onclick = exportFullBackup;
  $('importFullBackup').onchange = importFullBackup;
@@ -246,7 +332,7 @@ async function exportFullBackup() {
  await pendingSave;
  try {
   const saves = await readAllTrackerSaves();
-  const backup = {format: FULL_BACKUP_FORMAT, version: 1, activeRoles, saves};
+  const backup = {format: FULL_BACKUP_FORMAT, version: 1, activeRoles, saves, killswitches};
   const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], {type:'application/json'}));
   const link = document.createElement('a');
   link.href = url;
@@ -326,6 +412,13 @@ async function importFullBackup(event) {
   }
   activeRoles = roles;
   activeRuns = runs;
+  if (backup.killswitches && typeof backup.killswitches === 'object') {
+   killswitches = Object.fromEntries(Object.keys(KILLSWITCH_TYPES).map(type => [
+    type, Array.isArray(backup.killswitches[type]) ? backup.killswitches[type].filter(id => ids(dataFor(type)).includes(id)) : []
+   ]));
+   localStorage.setItem(KILLSWITCH_KEY, JSON.stringify(killswitches));
+   $('killswitchOptions').replaceChildren();
+  }
   trophySaveCache = {};
   for (const [key, save] of Object.entries(backup.saves)) trophySaveCache[key] = normalizeLoadedState(save);
   killerSummaryCache = {};
@@ -400,7 +493,7 @@ function renderSetup() {
   };
   return;
  }
- if(needsKiller(mode)){if(!killerSummaryCache[mode])loadKillerSummaries(mode);area.innerHTML=`<button id="backToChallenges">Back to challenges</button><h2>Choose a Killer</h2><p class="muted">Choose who you want to play for this challenge.${killerSummaryLoading[mode]?' Loading saved records…':''}</p><div class="killer-grid">${KILLERS.map(k=>`<button class="killer-choice" data-killer="${k.id}">${img('killer',k.id)}<span class="killer-choice-name">${k.name}</span>${killerSelectionStats(k.id)}</button>`).join('')}</div>`;area.querySelectorAll('[data-killer]').forEach(b=>b.onclick=()=>beginChallenge(b.dataset.killer));$('backToChallenges').onclick=()=>showPage(page);}
+ if(needsKiller(mode)){if(!killerSummaryCache[mode])loadKillerSummaries(mode);area.innerHTML=`<button id="backToChallenges">Back to challenges</button><h2>Choose a Killer</h2><p class="muted">Choose who you want to play for this challenge.${killerSummaryLoading[mode]?' Loading saved records…':''}</p><div class="killer-grid">${KILLERS.map(k=>`<button class="killer-choice ${isKillswitched('killer',k.id)?'killswitched-option':''}" data-killer="${k.id}" ${isKillswitched('killer',k.id)?'disabled':''}>${img('killer',k.id)}<span class="killer-choice-name">${k.name}</span>${killerSelectionStats(k.id)}</button>`).join('')}</div>`;area.querySelectorAll('[data-killer]').forEach(b=>b.onclick=()=>beginChallenge(b.dataset.killer));$('backToChallenges').onclick=()=>showPage(page);}
 }
 function guideContent(mode) {
  const survivor = isSurvivor(mode);
@@ -438,7 +531,7 @@ const perkWikiBase = 'https://deadbydaylight.wiki.gg';
 
 function perkOption(type,id,selected,source,row) {
  const name = nameOf(type,id);
- return `<div class="perk-option ${selected?'selected':''}"><button type="button" class="perk-pick" data-perk-id="${id}" data-source="${source}" ${row==null?'':`data-row="${row}"`}>${img(type,id)}<span>${name}</span></button><button type="button" class="perk-wiki-help" data-perk-help="${id}" data-perk-type="${type}" aria-label="Perk description">?</button></div>`;
+ return `<div class="perk-option ${selected?'selected':''}"><button type="button" class="perk-pick ${isKillswitched(type,id)?'killswitched-option':''}" ${isKillswitched(type,id)?'disabled':''} data-perk-id="${id}" data-source="${source}" ${row==null?'':`data-row="${row}"`}>${img(type,id)}<span>${name}</span></button><button type="button" class="perk-wiki-help" data-perk-help="${id}" data-perk-type="${type}" aria-label="Perk description">?</button></div>`;
 }
 
 function perkWikiList(type) {
@@ -581,14 +674,80 @@ document.addEventListener('keydown', event => {
  if (event.key === 'Escape') hidePerkHelp();
 });
 window.addEventListener('scroll', hidePerkHelp);
+function eligibleDraftKillers(run = state) {
+ const pool = activePool('killer');
+ const unused = pool.filter(id => !run.usedKillers.includes(id));
+ return unused.length || run.mode !== MODES.PERK_KILLER ? unused : pool;
+}
+function draftHasKillswitch(draft) {
+ return (draft.killers || []).some(option => isKillswitched('killer',option.id || option)) ||
+  [...(draft.rows || []).flat(), ...(draft.freeOptions || [])].some(id => draft.perkType && isKillswitched(draft.perkType,id));
+}
+function rerollKillswitchedOptions() {
+ const draft = state.draft;
+ const log = draft.killswitchRerolls ||= [];
+ const record = (type,from,to) => log.push({type,from,to:to || null});
+ if (draft.killers) {
+  const displayed = new Set(draft.killers.map(option => option.id || option));
+  const candidates = eligibleDraftKillers().filter(id => !displayed.has(id));
+  draft.killers = draft.killers.map(option => {
+   const id = option.id || option;
+   if (!isKillswitched('killer',id)) return option;
+   const [replacement] = sample(candidates,1);
+   record('killer',id,replacement);
+   if (draft.selectedKiller === id) draft.selectedKiller = null;
+   if (!replacement) return null;
+   candidates.splice(candidates.indexOf(replacement),1);
+   return typeof option === 'string' ? replacement : {id:replacement,addons:rollKillerAddons()};
+  }).filter(Boolean);
+ }
+ if (draft.perkType) {
+  const type = draft.perkType;
+  const pool = activePool(type).filter(id => !state.usedPerks.includes(id));
+  if (draft.freeChoice) {
+   for (const id of draft.freeOptions.filter(id => isKillswitched(type,id))) record(type,id,null);
+   draft.freeOptions = pool;
+   draft.selected = draft.selected.filter(id => pool.includes(id));
+  } else {
+   const displayed = new Set(draft.rows.flat());
+   draft.rows = draft.rows.map((row,index) => row.map(id => {
+    if (!isKillswitched(type,id)) return id;
+    const [replacement] = sample(pool.filter(candidate => !displayed.has(candidate)),1);
+    record(type,id,replacement);
+    if (draft.selected[index] === id) draft.selected[index] = null;
+    if (replacement) displayed.add(replacement);
+    return replacement;
+   }).filter(Boolean));
+   if (pool.length <= 12) {
+    draft.freeChoice = true;
+    draft.freeOptions = pool;
+    draft.selected = draft.selected.filter(Boolean);
+   }
+  }
+ }
+ render();
+}
+function bindKillswitchReroll() {
+ const button = $('rerollKillswitch');
+ if (button) button.onclick = rerollKillswitchedOptions;
+}
 function renderDraft(){const a=$('actionArea'),d=state.draft;$('actionTitle').textContent='Build draft';
- if(state.mode===MODES.UNRESTRICTED_KILLER){a.innerHTML=`<div class="draft-section"><h3>Choose a Killer</h3><div class="draft-row">${d.killers.map(id=>choice('killer',id,d.selectedKiller===id,'')).join('')}</div></div>`;a.querySelectorAll('[data-id]').forEach(button => button.onclick = () => { d.selectedKiller = button.dataset.id; submitBuild(); });return;}
+ if (d.killers && !d.killers.length) {
+  const pool = eligibleDraftKillers();
+  d.killers = sample(pool,3).map(id => state.mode === MODES.PERK_KILLER ? {id,addons:rollKillerAddons()} : id);
+ }
+ if (d.freeChoice && d.perkType) {
+  const available = activePool(d.perkType).filter(id => !state.usedPerks.includes(id));
+  d.freeOptions = [...new Set([...d.freeOptions,...available])];
+ }
+ const reroll = draftHasKillswitch(d) ? '<button type="button" class="danger" id="rerollKillswitch">Reroll killswitched options</button>' : '';
+ if(state.mode===MODES.UNRESTRICTED_KILLER){a.innerHTML=`<div class="draft-section"><h3>Choose a Killer</h3><div class="draft-row">${d.killers.map(id=>choice('killer',id,d.selectedKiller===id,'')).join('')}</div></div>${reroll}`;a.querySelectorAll('[data-id]').forEach(button => button.onclick = () => { d.selectedKiller = button.dataset.id; submitBuild(); });bindKillswitchReroll();return;}
  const special=state.mode===MODES.PERK_SURVIVOR?`<div class="draft-section"><h3>Choose an item package <span class="help-tooltip item-rarity-help" tabindex="0" data-tooltip="The color on the left shows the item rarity. The colors on the right show the add-on rarities." aria-label="The color on the left shows the item rarity. The colors on the right show the add-on rarities.">?</span></h3><div class="draft-row">${d.items.map(x=>choice('item',x.id,d.selectedItem===x.id,itemPackageMarks(x))).join('')}</div></div>`:state.mode===MODES.PERK_KILLER?`<div class="draft-section"><h3>Choose a Killer</h3><div class="draft-row">${d.killers.map(x=>choice('killer',x.id,d.selectedKiller===x.id,rarityMarks(x.addons))).join('')}</div></div>`:state.mode===MODES.PERK_SINGLE?`<div class="locked-build specific-killer-draft"><div class="specific-killer-card">${buildIcon('killer',state.killerId)}<strong>${nameOf('killer',state.killerId)}</strong>${rarityMarks(d.addons)}</div></div>`:'';
  const loadoutHeading = `<div class="perk-slot-heading"><h3>Build your loadout</h3><span>Blank perk slots remaining: <strong>${blankSlotsRemaining()}</strong> <span class="help-tooltip blank-slot-help" tabindex="0" data-tooltip="To use a blank perk slot, leave a slot without selecting a perk." aria-label="To use a blank perk slot, leave a slot without selecting a perk.">?</span></span></div>`;
  const perks=d.freeChoice?`<div class="draft-section">${loadoutHeading}<div class="free-perk-grid">${d.freeOptions.map(id=>perkOption(d.perkType,id,d.selected.includes(id),'free')).join('')}</div></div>`:`<div class="draft-section">${loadoutHeading}<div class="perk-slot-grid">${d.rows.map((row,i)=>`<section class="perk-slot-card"><div class="perk-slot-heading"><span>Perk slot ${i+1}</span></div><div class="perk-slot-options">${row.map(id=>perkOption(d.perkType,id,d.selected[i]===id,'row',i)).join('')}</div></section>`).join('')}</div></div>`;
- a.innerHTML=`${special}${perks}<button id="submitBuild" class="primary">Submit build</button>`;bindChoices();$('submitBuild').onclick=submitBuild;
+ a.innerHTML=`${special}${reroll}${perks}<button id="submitBuild" class="primary">Submit build</button>`;bindChoices();bindKillswitchReroll();$('submitBuild').onclick=submitBuild;
 }
-function choice(type,id,selected,extra){return `<button class="choice ${selected?'selected':''}" data-type="${type}" data-id="${id}">${img(type,id)}<span>${nameOf(type,id)}</span>${extra?`<span class="choice-extra">${extra}</span>`:''}</button>`}
+function choice(type,id,selected,extra){return `<button class="choice ${selected?'selected':''} ${isKillswitched(type,id)?'killswitched-option':''}" ${isKillswitched(type,id)?'disabled':''} data-type="${type}" data-id="${id}">${img(type,id)}<span>${nameOf(type,id)}</span>${extra?`<span class="choice-extra">${extra}</span>`:''}</button>`}
 function bindChoices(){const area=$('actionArea'),d=state.draft;area.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>{const id=b.dataset.id,type=b.dataset.type;if(type==='item')d.selectedItem=id;else if(type==='killer')d.selectedKiller=id;render();});area.querySelectorAll('[data-perk-id]').forEach(b=>b.onclick=()=>{const id=b.dataset.perkId;if(b.dataset.source==='free'){const at=d.selected.indexOf(id);if(at>=0)d.selected.splice(at,1);else if(d.selected.length<4)d.selected.push(id);return render()}const row=Number(b.dataset.row);if(d.selected[row]===id)d.selected[row]=null;else if(!chosenDraftPerks(d).includes(id)){d.selected[row]=id}render();});}
 function showSubmittedBuild() {
  render();
@@ -599,7 +758,7 @@ function showSubmittedBuild() {
   window.scrollTo({top: window.scrollY + target.getBoundingClientRect().top - offset, behavior: 'instant'});
  });
 }
-function submitBuild(){const d=state.draft;if(state.mode===MODES.UNRESTRICTED_KILLER){if(!d.selectedKiller)return alert('Choose a Killer.');state.build={killer:d.selectedKiller,draft:clone(d)};state.usedKillers.push(d.selectedKiller);state.stage='result';return showSubmittedBuild();}
+function submitBuild(){const d=state.draft;if(draftHasKillswitch(d))return alert('Reroll the killswitched options first.');if(state.mode===MODES.UNRESTRICTED_KILLER){if(!d.selectedKiller)return alert('Choose a Killer.');state.build={killer:d.selectedKiller,draft:clone(d)};state.usedKillers.push(d.selectedKiller);state.stage='result';return showSubmittedBuild();}
  const chosen=chosenDraftPerks(d),blanks=4-chosen.length;if(blanks<0||blanks>blankSlotsRemaining())return alert('You cannot use more blank perk slots than the run requires.');if(new Set(chosen).size!==chosen.length)return alert('A perk can only appear once in a build.');if(state.mode===MODES.PERK_SURVIVOR&&!d.selectedItem)return alert('Choose an item package.');if(state.mode===MODES.PERK_KILLER&&!d.selectedKiller)return alert('Choose a Killer.');
  state.build={perks:chosen,blankSlots:blanks,perkType:d.perkType,draft:clone(d)};const newPerks=chosen.filter(id=>!state.usedPerks.includes(id));state.usedPerks.push(...newPerks);if(usesFlexibleBlanks())state.blankSlotsUsed=(state.blankSlotsUsed||0)+blanks;if(state.mode===MODES.PERK_SURVIVOR)state.build.item=clone(d.items.find(x=>x.id===d.selectedItem));if(state.mode===MODES.PERK_KILLER){state.build.killer=clone(d.killers.find(x=>x.id===d.selectedKiller));state.usedKillers.push(d.selectedKiller);}if(state.mode===MODES.PERK_SINGLE)state.build.killer={id:state.killerId,addons:[...d.addons]};state.stage='result';showSubmittedBuild();}
 function blankBuildIcons(count=0){return Array.from({length:count},()=>'<span class="blank-build-icon" title="Blank perk slot">∅</span>').join('')}
@@ -648,7 +807,7 @@ function claimTrophy() {
  const cutoff = limited ? state.history.findIndex(match => match.time === matches.at(-1).time) : -1;
  const history = cutoff >= 0 ? state.history.slice(0, cutoff + 1) : state.history;
  const streak = currentTrophyStreak(limited);
- const run = {time: state.completedAt, score: state.score, games: totalGames(), fourPointStreak: streak, history: clone(history), note: (state.trophyNote || '').trim()};
+ const run = {time: state.completedAt, score: state.score, games: tracker ? TRACKER_WINDOW : validHistory().length, fourPointStreak: streak, history: clone(history), killswitches: clone(state.killswitchHistory || []), note: (state.trophyNote || '').trim()};
  const existing = state.completedRuns.findIndex(previous => previous.time === run.time);
  if (existing < 0) state.completedRuns.push(run);
  else state.completedRuns[existing] = run;
@@ -670,8 +829,13 @@ function recordResult(value){state.undo=clone(state);const entry={time:new Date(
  else nextBuild();
  render();
 }
-function undo(){if(!state?.undo)return;state=state.undo;state.undo=null;render()}
+function undo(){if(!state?.undo)return;const seen=state.killswitchHistory;state=state.undo;rememberKillswitches(state,seen);state.undo=null;render()}
 function renderAction() {
+ if (state.stage !== 'complete' && needsKiller(mode) && isKillswitched('killer',state.killerId)) {
+  $('actionTitle').textContent = 'Killer killswitched';
+  $('actionArea').textContent = 'Re-enable this Killer from Home to continue this run.';
+  return;
+ }
  if (state.stage === 'complete') {
   const limited = isTracker(mode) && overtimeConflict();
   const max = totalGames()*4, percent = max ? state.score/max*100 : 0;
@@ -703,7 +867,7 @@ function renderAction() {
 function historyIcons(entry){const b=entry.build;if(!b)return '<span class="muted">—</span>';const out=[];if(b.killer)out.push(buildPackage('killer',b.killer));if(b.item)out.push(buildPackage('item',b.item));(b.perks||[]).forEach(id=>out.push(buildIcon(b.perkType,id)));return `<div class="history-icons">${out.join('')}${blankBuildIcons(b.blankSlots)}</div>`}
 function historyNotes(entry){const notes=[];if(entry.map)notes.push(`<span class="history-note map-note"><strong>Map</strong>${entry.map}</span>`);if(entry.opponentKiller)notes.push(`<span class="history-note killer-note">${buildIcon('killer',entry.opponentKiller)}<span><strong>Opponent</strong>${nameOf('killer',entry.opponentKiller)}</span></span>`);if(entry.abandoned)notes.push('<span class="history-note abandoned-note">Abandoned</span>');return notes.length?`<div class="history-notes">${notes.join('')}</div>`:'<span class="muted">—</span>'}
 function auditOptions(type,options,selected){return `<div class="audit-options">${options.map(raw=>{const id=raw.id||raw,chosen=Array.isArray(selected)?selected.includes(id):selected===id,marks=raw?.addons?(type==='item'?itemPackageMarks(raw):rarityMarks(raw.addons)):'';return `<span class="audit-option ${chosen?'chosen':''}">${img(type,id)}<small>${nameOf(type,id)}</small>${marks}</span>`}).join('')}</div>`}
-function draftAudit(entry){const b=entry.build,d=b?.draft;if(!d)return '';const parts=[];if(d.killers)parts.push(`<h4>Killer options</h4>${auditOptions('killer',d.killers,b.killer?.id||b.killer)}`);if(d.items)parts.push(`<h4>Item options</h4>${auditOptions('item',d.items,b.item?.id)}`);if(d.freeChoice)parts.push(`<h4>Free-choice perks</h4>${auditOptions(d.perkType,d.freeOptions||[],b.perks||[])}`);else if(d.initialRows)parts.push(d.initialRows.map((r,i)=>`<h4>Perk row ${i+1}</h4>${auditOptions(d.perkType,r,b.perks||[])}`).join(''));return `<details><summary>Show draft</summary><div class="draft-audit">${parts.join('')}</div></details>`}
+function draftAudit(entry){const b=entry.build,d=b?.draft;if(!d)return '';const parts=[];if(d.killers)parts.push(`<h4>Killer options</h4>${auditOptions('killer',d.killers,b.killer?.id||b.killer)}`);if(d.items)parts.push(`<h4>Item options</h4>${auditOptions('item',d.items,b.item?.id)}`);if(d.freeChoice)parts.push(`<h4>Free-choice perks</h4>${auditOptions(d.perkType,d.freeOptions||[],b.perks||[])}`);else if(d.initialRows)parts.push(d.initialRows.map((r,i)=>`<h4>Perk row ${i+1}</h4>${auditOptions(d.perkType,r,b.perks||[])}`).join(''));if(d.killswitchRerolls?.length)parts.push(`<h4>Killswitch rerolls</h4><ul>${d.killswitchRerolls.map(({type,from,to}) => `<li>${escapeTrophyNote(nameOf(type,from))} → ${to ? escapeTrophyNote(nameOf(type,to)) : 'Removed'}</li>`).join('')}</ul>`);return `<details><summary>Show draft</summary><div class="draft-audit">${parts.join('')}</div></details>`}
 function historyTable(entries=[], editable=false, showDraft=true){return `<div class="history-table-wrap"><table class="history-table"><thead><tr><th>#</th><th>Result</th>${showDraft?'<th class="history-build">Build</th><th class="history-draft">Draft</th>':''}<th>Notes</th><th>Time</th>${editable?'<th scope="col">Edit</th>':''}</tr></thead><tbody>${[...entries].reverse().map((e,i)=>`<tr><td>${entries.length-i}</td><td><strong>${e.value}</strong> ${e.role==='survivor'?'escapes':'kills'}</td>${showDraft?`<td class="history-build">${historyIcons(e)}</td><td class="history-draft">${draftAudit(e)}</td>`:''}<td>${historyNotes(e)}</td><td><small>${new Date(e.time).toLocaleString()}</small></td>${editable?`<td><button type="button" data-edit-match="${entries.length-i-1}" aria-label="Edit match ${entries.length-i}">Edit</button></td>`:''}</tr>`).join('')}</tbody></table></div>`}
 function renderHistory() {
  const area = $('historyArea');
@@ -828,7 +992,7 @@ function trophiesFor([challengeMode, key, name]) {
  const max = (run.games || totalGames(saved))*4;
  const percent = run.score/max*100;
  const tier = TROPHY_TIERS.find(([,threshold]) => percent >= threshold);
- return tier ? [{name,key,time:run.time,survivor:isSurvivor(challengeMode),killerId:needsKiller(challengeMode)?key.split(':')[1]:null,tier:tier[0],percent,score:run.score,max,streak:run.fourPointStreak||0,isTracker:isTracker(challengeMode),history:run.history,note:run.note}] : [];
+ return tier ? [{name,key,time:run.time,survivor:isSurvivor(challengeMode),killerId:needsKiller(challengeMode)?key.split(':')[1]:null,tier:tier[0],percent,score:run.score,max,streak:run.fourPointStreak||0,isTracker:isTracker(challengeMode),history:run.history,note:run.note,killswitches:run.killswitches}] : [];
  });
 }
 function trophyClass(tier){return tier.toLowerCase().replace(/[^a-z]+/g,'-')}
@@ -854,7 +1018,7 @@ function escapeTrophyNote(note) {
 function trophyNoteIcon(note) {
  return note ? `<span class="trophy-note-icon" tabindex="0" aria-label="Trophy note">✎<span class="trophy-note-popup">${escapeTrophyNote(note)}</span></span>` : '';
 }
-function trophyGrid(trophies) { return `<div class="trophy-grid">${trophies.map(t=>`<details class="trophy-entry trophy-${trophyClass(t.tier)}"><summary class="trophy-card">${trophyCardContent(t, true)}${trophyNoteIcon(t.note)}</summary><div class="trophy-history">${t.note ? `<p class="trophy-note">${escapeTrophyNote(t.note)}</p>` : ''}${t.history?.length?historyTable(t.history, false, !t.isTracker):'<p class="muted">Match history is unavailable for this older completed attempt.</p>'}</div></details>`).join('')}</div>`; }
+function trophyGrid(trophies) { return `<div class="trophy-grid">${trophies.map(t=>`<details class="trophy-entry trophy-${trophyClass(t.tier)}"><summary class="trophy-card">${trophyCardContent(t, true)}${trophyNoteIcon(t.note)}</summary><div class="trophy-history">${t.killswitches?.length ? `<p><strong>Killswitched during run</strong> · ${t.killswitches.map(({type,id}) => escapeTrophyNote(nameOf(type,id))).join(', ')}</p>` : ''}${t.note ? `<p class="trophy-note">${escapeTrophyNote(t.note)}</p>` : ''}${t.history?.length?historyTable(t.history, false, !t.isTracker):'<p class="muted">Match history is unavailable for this older completed attempt.</p>'}</div></details>`).join('')}</div>`; }
 
 
 
@@ -905,6 +1069,12 @@ function render() {
  else if (page === 'stats') openStatistics();
  else renderSetup();
  if (state) {
+  rememberKillswitches(state);
+  if (!isTracker(mode) && state.stage === 'draft' && validHistory().length >= totalGames() && validHistory().length) finishAttempt();
+  if (!isTracker(mode) && state.stage === 'complete' && validHistory().length < totalGames()) {
+   delete state.completedAt;
+   nextBuild();
+  }
   renderGuide(); renderScore(); renderAction(); renderHistory(); bindGlobal();
   queueSave();
  }

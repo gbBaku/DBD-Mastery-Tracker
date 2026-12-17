@@ -336,6 +336,20 @@ main { max-width: 1240px; margin: 0 auto; padding: 11px 18px 80px; }
 .trophy-collection-heading h2 { margin: 0; }
 .trophy-collection-heading label { white-space: nowrap; }
 .trophy-entry { min-width: 0; }
+.killswitch-option, .killswitched-option { position: relative; }
+.killswitch-option[aria-pressed="true"]::after, .killswitched-option::after {
+  content: "×";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #ff5465;
+  font-size: 4rem;
+  line-height: 1;
+  text-shadow: 0 2px 6px #000;
+  pointer-events: none;
+}
+.killswitch-grid { margin-block: 10px; }
 .trophy-card { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 12px; border: 1px solid #626676; border-radius: 11px; background: linear-gradient(145deg,#282b38,#1b1d27); box-shadow: inset 0 0 0 1px rgba(255,255,255,.025); cursor: pointer; list-style: none; }
 .trophy-card::-webkit-details-marker { display: none; }
 .trophy-icon { display: grid; place-items: center; width: 43px; height: 43px; flex: 0 0 auto; border: 1px solid currentColor; border-radius: 50%; color: #a8abb6; background: rgba(255,255,255,.04); font-size: 1.25rem; }

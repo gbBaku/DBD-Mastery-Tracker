@@ -1075,11 +1075,11 @@ function render() {
    delete state.completedAt;
    nextBuild();
   }
+  renderFloating();
   renderGuide(); renderScore(); renderAction(); renderHistory(); bindGlobal();
   queueSave();
- }
+ } else renderFloating();
  renderTrophies();
- renderFloating();
 }
 async function boot() {
  try { db = await openDb(); }

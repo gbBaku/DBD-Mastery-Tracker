@@ -889,7 +889,25 @@ function renderDraftPools() {
  }).join('');
 }
 
+function renderTrophyTargets() {
+ const maximum = totalGames()*4;
+ const unit = isSurvivor(state.mode) ? 'escapes' : 'kills';
+ const area = $('trophyTargets');
+ if (!maximum) {
+  area.textContent = 'No matches available with the current Killswitch settings.';
+  return;
+ }
+ area.innerHTML = `<div class="trophy-grid">${[...TROPHY_TIERS].reverse().map(([tier, threshold]) => {
+  const score = Math.ceil(maximum*threshold/100);
+  const trophy = {tier, survivor:isSurvivor(state.mode), killerId:state.killerId};
+  return `<div class="trophy-entry trophy-${trophyClass(tier)}"><div class="trophy-card trophy-target-card">
+   ${trophyBadge(trophy)}<div><strong>${tier}</strong><span>${score} ${unit}</span></div>
+  </div></div>`;
+ }).join('')}</div>`;
+}
+
 function renderHistory() {
+ renderTrophyTargets();
  renderDraftPools();
  const area = $('historyArea');
  area.innerHTML = state.history.length ? historyTable(state.history, true, !isTracker(state.mode)) : '<p class="muted">No matches logged yet.</p>';

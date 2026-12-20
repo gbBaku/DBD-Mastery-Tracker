@@ -882,10 +882,10 @@ function renderDraftPools() {
  $('draftPoolLists').innerHTML = pools.map(([type, label, usedIds]) => {
   const used = [...new Set(usedIds)];
   const remaining = activePool(type).filter(id => !used.includes(id));
-  return `<section class="stats-block"><h3>${label}</h3>${[['Used', used], ['Remaining', remaining]].map(([heading, pool]) =>
-   `<details><summary>${heading} · ${pool.length}</summary>${pool.length
-    ? `<ul class="draft-pool-list">${pool.map(id => `<li>${buildIcon(type,id)}<span>${escapeTrophyNote(nameOf(type,id))}</span></li>`).join('')}</ul>`
-    : '<p class="muted">None</p>'}</details>`).join('')}</section>`;
+  return `<section class="stats-block"><h3>${label}</h3><div class="draft-pool-columns">${[['Used', used], ['Remaining', remaining]].map(([heading, pool]) =>
+   `<section><h4>${heading} · ${pool.length}</h4>${pool.length
+    ? `<ul class="draft-pool-list">${pool.map(id => `<li>${buildIcon(type,id)}</li>`).join('')}</ul>`
+    : '<p class="muted">None</p>'}</section>`).join('')}</div></section>`;
  }).join('');
 }
 

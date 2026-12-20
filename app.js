@@ -870,7 +870,27 @@ function historyNotes(entry){const notes=[];if(entry.map)notes.push(`<span class
 function auditOptions(type,options,selected){return `<div class="audit-options">${options.map(raw=>{const id=raw.id||raw,chosen=Array.isArray(selected)?selected.includes(id):selected===id,marks=raw?.addons?(type==='item'?itemPackageMarks(raw):rarityMarks(raw.addons)):'';return `<span class="audit-option ${chosen?'chosen':''}">${img(type,id)}<small>${nameOf(type,id)}</small>${marks}</span>`}).join('')}</div>`}
 function draftAudit(entry){const b=entry.build,d=b?.draft;if(!d)return '';const parts=[];if(d.killers)parts.push(`<h4>Killer options</h4>${auditOptions('killer',d.killers,b.killer?.id||b.killer)}`);if(d.items)parts.push(`<h4>Item options</h4>${auditOptions('item',d.items,b.item?.id)}`);if(d.freeChoice)parts.push(`<h4>Free-choice perks</h4>${auditOptions(d.perkType,d.freeOptions||[],b.perks||[])}`);else if(d.initialRows)parts.push(d.initialRows.map((r,i)=>`<h4>Perk row ${i+1}</h4>${auditOptions(d.perkType,r,b.perks||[])}`).join(''));if(d.killswitchRerolls?.length)parts.push(`<h4>Killswitch rerolls</h4><ul>${d.killswitchRerolls.map(({type,from,to}) => `<li>${escapeTrophyNote(nameOf(type,from))} → ${to ? escapeTrophyNote(nameOf(type,to)) : 'Removed'}</li>`).join('')}</ul>`);return `<details><summary>Show draft</summary><div class="draft-audit">${parts.join('')}</div></details>`}
 function historyTable(entries=[], editable=false, showDraft=true){return `<div class="history-table-wrap"><table class="history-table"><thead><tr><th>#</th><th>Result</th>${showDraft?'<th class="history-build">Build</th><th class="history-draft">Draft</th>':''}<th>Notes</th><th>Time</th>${editable?'<th scope="col">Edit</th>':''}</tr></thead><tbody>${[...entries].reverse().map((e,i)=>`<tr><td>${entries.length-i}</td><td><strong>${e.value}</strong> ${e.role==='survivor'?'escapes':'kills'}</td>${showDraft?`<td class="history-build">${historyIcons(e)}</td><td class="history-draft">${draftAudit(e)}</td>`:''}<td>${historyNotes(e)}</td><td><small>${new Date(e.time).toLocaleString()}</small></td>${editable?`<td><button type="button" data-edit-match="${entries.length-i-1}" aria-label="Edit match ${entries.length-i}">Edit</button></td>`:''}</tr>`).join('')}</tbody></table></div>`}
+function renderDraftPools() {
+ const panel = $('draftPools');
+ panel.hidden = !usesFlexibleBlanks(state.mode);
+ if (panel.hidden) return;
+
+ const survivor = state.mode === MODES.PERK_SURVIVOR;
+ const pools = [[survivor ? 'survivorPerk' : 'killerPerk', survivor ? 'Survivor perks' : 'Killer perks', state.usedPerks]];
+ if (state.mode === MODES.PERK_KILLER) pools.push(['killer', 'Killers', state.usedKillers]);
+
+ $('draftPoolLists').innerHTML = pools.map(([type, label, usedIds]) => {
+  const used = [...new Set(usedIds)];
+  const remaining = activePool(type).filter(id => !used.includes(id));
+  return `<section class="stats-block"><h3>${label}</h3>${[['Used', used], ['Remaining', remaining]].map(([heading, pool]) =>
+   `<details><summary>${heading} · ${pool.length}</summary>${pool.length
+    ? `<ul class="draft-pool-list">${pool.map(id => `<li>${buildIcon(type,id)}<span>${escapeTrophyNote(nameOf(type,id))}</span></li>`).join('')}</ul>`
+    : '<p class="muted">None</p>'}</details>`).join('')}</section>`;
+ }).join('');
+}
+
 function renderHistory() {
+ renderDraftPools();
  const area = $('historyArea');
  area.innerHTML = state.history.length ? historyTable(state.history, true, !isTracker(state.mode)) : '<p class="muted">No matches logged yet.</p>';
  area.querySelectorAll('[data-edit-match]').forEach(button => {

@@ -227,6 +227,9 @@ main { max-width: 1240px; margin: 0 auto; padding: 11px 18px 80px; }
 .specific-killer-card strong { color: #f3f3f7; font-size: 1rem; line-height: 1.15; }
 .specific-killer-card .rarity { width: 21px; height: 21px; }
 .build-icons, .history-icons { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.draft-pool-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 8px; padding: 0; list-style: none; }
+.draft-pool-list li { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.draft-pool-list .icon { width: 36px; height: 36px; flex: 0 0 36px; }
 .icon { display: inline-flex; align-items: center; justify-content: center; width: 54px; height: 54px; overflow: hidden; border: 1px solid var(--border); border-radius: 7px; background: #151721; box-shadow: 0 5px 12px rgba(0,0,0,.18); }
 .icon img { width: 100%; height: 100%; object-fit: contain; }
 

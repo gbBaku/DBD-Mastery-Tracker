@@ -202,6 +202,7 @@ async function beginChallenge(killerId = null) {
   const key = saveKey(mode, { killerId });
   const previous = await storageGet(key);
   state = fresh(mode, killerId, previous?.completedRuns, previous?.statsHistory);
+  state.abandonedRuns = previous?.abandonedRuns || [];
   if (isTracker(mode)) {
    state.personalBest = previous?.personalBest || 0;
    state.bestFourPointStreak = previous?.bestFourPointStreak || 0;
@@ -215,13 +216,19 @@ async function beginChallenge(killerId = null) {
 
 function abandonChallenge() {
  if (!state || storageBusy || !confirm('Abandon this challenge? Your current run will end. Statistics and completed runs stay saved.')) return;
- releaseChallenge();
+ releaseChallenge(true);
 }
 
-function releaseChallenge() {
+function archiveAbandonedRun(run) {
+ if (run.history.length) (run.abandonedRuns ||= []).push({time:new Date().toISOString(), history:clone(run.history)});
+}
+
+function releaseChallenge(abandoned = false) {
+ if (abandoned) archiveAbandonedRun(state);
  const key = saveKey();
  const previous = state;
  const archive = fresh(mode, state.killerId, state.completedRuns, state.statsHistory);
+ archive.abandonedRuns = previous.abandonedRuns || [];
  archive.personalBest = previous.personalBest;
  archive.bestFourPointStreak = previous.bestFourPointStreak;
  if (trophySaveCache) trophySaveCache[key] = archive;
@@ -232,7 +239,7 @@ function releaseChallenge() {
  showPage(page);
 }
 
-function startAgain(){const previous=state,oldRuns=previous?.completedRuns||[];state=fresh(mode,previous?.killerId||null,oldRuns,previous?.statsHistory||previous?.history||[]);if(isTracker(mode)){state.personalBest=previous?.personalBest||0;state.bestFourPointStreak=previous?.bestFourPointStreak||0}render()}
+function startAgain(){const previous=state,oldRuns=previous?.completedRuns||[];if(previous)archiveAbandonedRun(previous);state=fresh(mode,previous?.killerId||null,oldRuns,previous?.statsHistory||previous?.history||[]);state.abandonedRuns=previous?.abandonedRuns||[];if(isTracker(mode)){state.personalBest=previous?.personalBest||0;state.bestFourPointStreak=previous?.bestFourPointStreak||0}render()}
 async function loadKillerSummaries(targetMode){if(killerSummaryCache[targetMode]||killerSummaryLoading[targetMode])return;killerSummaryLoading[targetMode]=true;const pairs=await Promise.all(KILLERS.map(async killer=>[killer.id,await storageGet(`${targetMode}:${killer.id}`)]));killerSummaryCache[targetMode]=Object.fromEntries(pairs);killerSummaryLoading[targetMode]=false;if(mode===targetMode&&!state)renderSetup()}
 function killerSelectionStats(killerId){const saved=killerSummaryCache[mode]?.[killerId];if(!saved)return '';if(mode===MODES.TRACKER_KILLER&&(saved.personalBest>0||saved.matches?.length>=TRACKER_WINDOW))return `<span class="killer-save-stats single-stat"><span><small>Personal best</small><strong>${saved.personalBest||trackerScore(saved)}</strong></span></span>`;if(mode===MODES.PERK_SINGLE&&(saved.completedRuns?.length||0)>0)return `<span class="killer-save-stats single-stat"><span><small>Personal best</small><strong>${priorHigh(saved)}</strong></span></span>`;return ''}
 
@@ -985,6 +992,35 @@ function statHeading(label,key,type){const active=statsSort[type].key===key,arro
 function statsTable(type,rows){const isKiller=type==='killers';if(!rows.length)return `<p class="muted">No ${isKiller?'opponent Killer':'map'} data recorded yet.</p>`;return `<div class="stats-table-wrap"><table class="stats-table"><thead><tr><th>${statHeading(isKiller?'Killer':'Map','name',type)}</th><th>${statHeading('Games','games',type)}</th><th>${statHeading('Escapes','escapes',type)}</th><th>${statHeading('Kills','kills',type)}</th><th>${statHeading('Escape rate','escapeRate',type)}</th><th>${statHeading('Kill rate','killRate',type)}</th></tr></thead><tbody>${sortedStats(rows,type).map(row=>`<tr><td>${isKiller?`<span class="stats-killer">${buildIcon('killer',row.id)}<strong>${nameOf('killer',row.id)}</strong></span>`:`<strong>${row.id}</strong>`}</td><td>${row.games}</td><td>${row.escapes}</td><td>${row.kills}</td><td>${row.escapeRate.toFixed(1)}%</td><td>${row.killRate.toFixed(1)}%</td></tr>`).join('')}</tbody></table></div>`}
 function renderStats(entries, survivor){const area=$('statsArea');if(!area)return;const maps=aggregateStats('map', entries),killers=survivor?aggregateStats('opponentKiller', entries):[];area.innerHTML=`<section class="stats-block"><h3>Maps</h3>${statsTable('maps',maps)}</section>${survivor?`<section class="stats-block"><h3>Opponent Killers</h3>${statsTable('killers',killers)}</section>`:''}`;area.querySelectorAll('[data-stat-key]').forEach(button=>button.onclick=()=>{const type=button.dataset.statType,key=button.dataset.statKey,current=statsSort[type];statsSort[type]={key,dir:current.key===key&&current.dir==='desc'?'asc':'desc'};renderStats(entries, survivor)})}
 
+function renderRunStatistics(keys, saves, survivor) {
+ const unit = survivor ? 'escapes' : 'kills';
+ const runs = [];
+ const distributions = keys.map((key,index) => {
+  const save = saves[index];
+  const [modeId,killerId] = key.split(':');
+  const label = challengeName({mode:modeId,killerId});
+  for (const [records,status] of [[save?.completedRuns,'Completed'],[save?.abandonedRuns,'Abandoned']]) {
+   for (const run of records || []) runs.push({run,status,label,modeId});
+  }
+  const counts = [0,0,0,0,0];
+  for (const {value} of save?.statsHistory || save?.history || []) {
+   if (Number.isInteger(value) && value >= 0 && value <= 4) counts[value]++;
+  }
+  const total = counts.reduce((sum,count) => sum + count, 0);
+  return `<section class="stats-block"><h3>${label}</h3>${total ? `<div class="stats-table-wrap"><table class="stats-table">
+   <thead><tr><th>Result</th><th>Matches</th><th>Share</th></tr></thead>
+   <tbody>${counts.map((count,value) => `<tr><th scope="row">${value} ${unit}</th><td>${count}</td><td>${(count/total*100).toFixed(1)}%</td></tr>`).join('')}</tbody>
+  </table></div>` : '<p class="muted">No matches logged yet.</p>'}</section>`;
+ }).join('');
+ runs.sort((a,b) => (Date.parse(b.run.time)||0) - (Date.parse(a.run.time)||0));
+ const history = runs.map(({run,status,label,modeId}) => `<details class="trophy-history">
+  <summary>${label} · ${status} · ${new Date(run.time).toLocaleString()}</summary>
+  ${run.history?.length ? historyTable(run.history,false,!isTracker(modeId)) : '<p class="muted">Match history is unavailable for this run.</p>'}
+ </details>`).join('');
+ $('runStatistics').innerHTML = `<h2>Result distribution</h2>${distributions}
+  <section class="stats-block"><h2>Run history</h2>${history || '<p class="muted">No archived runs yet.</p>'}</section>`;
+}
+
 let statsRequest = 0;
 async function loadStatistics() {
  const request = ++statsRequest;
@@ -995,12 +1031,14 @@ async function loadStatistics() {
   ? [`${MODES.TRACKER_KILLER}:${killerId}`, `${MODES.PERK_SINGLE}:${killerId}`]
   : ROLE_MODES[category].filter(id => !needsKiller(id));
  $('statsArea').textContent = 'Loading statistics…';
+ $('runStatistics').replaceChildren();
  try {
   await pendingSave;
   const saves = await Promise.all(keys.map(key => storageGet(key)));
   if (page !== 'stats' || request !== statsRequest) return;
   const entries = saves.flatMap(save => save?.statsHistory || save?.history || []);
   renderStats(entries, category === 'survivor');
+  renderRunStatistics(keys, saves, category === 'survivor');
  } catch (error) {
   console.error(error);
   if (page === 'stats' && request === statsRequest) $('statsArea').textContent = 'Statistics could not be loaded.';

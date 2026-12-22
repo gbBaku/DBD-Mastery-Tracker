@@ -367,6 +367,20 @@ main { max-width: 1240px; margin: 0 auto; padding: 11px 18px 80px; }
 .trophy-card em { margin-top: 3px; color: #ffe694; font-size: .7rem; font-style: normal; font-weight: 800; }
 .trophy-expand { position: relative; justify-self: start; width: fit-content; margin-top: 4px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--cyan); font-size: .68rem; font-weight: 800; }
 .trophy-card { position: relative; }
+.trophy-card:has(.trophy-mode-mark) { padding-right: 36px; }
+.trophy-mode-mark {
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  display: grid;
+  grid-template-columns: repeat(2, 4px);
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #161822;
+}
+.trophy-mode-mark i { width: 4px; height: 4px; background: #e2dfd8; transform: rotate(45deg); }
 .trophy-card .trophy-note-icon { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid var(--border); border-radius: 50%; color: var(--text); background: var(--panel-2); cursor: help; }
 .trophy-card .trophy-note-popup { display: none; position: absolute; z-index: 20; top: calc(100% + 5px); right: 0; width: min(230px, calc(100vw - 32px)); padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--panel); box-shadow: var(--shadow); white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 400; }
 .trophy-note-icon:is(:hover, :focus) .trophy-note-popup { display: block; }

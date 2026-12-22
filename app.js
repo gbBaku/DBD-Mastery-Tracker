@@ -848,7 +848,7 @@ function renderAction() {
   const limited = isTracker(mode) && overtimeConflict();
   const max = totalGames()*4, percent = max ? state.score/max*100 : 0;
   const tier = TROPHY_TIERS.find(([,threshold]) => percent >= threshold)?.[0];
-  const trophy = {name:challengeName(), tier, score:state.score, max, percent,
+  const trophy = {allPerk:usesFlexibleBlanks(state.mode), name:challengeName(), tier, score:state.score, max, percent,
    survivor:isSurvivor(mode), killerId:state.killerId, isTracker:isTracker(mode), streak:currentTrophyStreak(limited)};
   $('actionTitle').textContent = 'Run complete';
   $('actionArea').innerHTML = `${tier
@@ -906,7 +906,7 @@ function renderTrophyTargets() {
  }
  area.innerHTML = `<div class="trophy-grid">${[...TROPHY_TIERS].reverse().map(([tier, threshold]) => {
   const score = Math.ceil(maximum*threshold/100);
-  const trophy = {tier, survivor:isSurvivor(state.mode), killerId:state.killerId};
+  const trophy = {allPerk:usesFlexibleBlanks(state.mode), tier, survivor:isSurvivor(state.mode), killerId:state.killerId};
   return `<div class="trophy-entry trophy-${trophyClass(tier)}"><div class="trophy-card trophy-target-card">
    ${trophyBadge(trophy)}<div><strong>${tier}</strong><span>${score} ${unit}</span></div>
   </div></div>`;
@@ -1069,7 +1069,7 @@ function trophiesFor([challengeMode, key, name]) {
  const max = (run.games || totalGames(saved))*4;
  const percent = run.score/max*100;
  const tier = TROPHY_TIERS.find(([,threshold]) => percent >= threshold);
- return tier ? [{name,key,time:run.time,survivor:isSurvivor(challengeMode),killerId:needsKiller(challengeMode)?key.split(':')[1]:null,tier:tier[0],percent,score:run.score,max,streak:run.fourPointStreak||0,isTracker:isTracker(challengeMode),history:run.history,note:run.note,killswitches:run.killswitches}] : [];
+ return tier ? [{allPerk:usesFlexibleBlanks(challengeMode),name,key,time:run.time,survivor:isSurvivor(challengeMode),killerId:needsKiller(challengeMode)?key.split(':')[1]:null,tier:tier[0],percent,score:run.score,max,streak:run.fourPointStreak||0,isTracker:isTracker(challengeMode),history:run.history,note:run.note,killswitches:run.killswitches}] : [];
  });
 }
 function trophyClass(tier){return tier.toLowerCase().replace(/[^a-z]+/g,'-')}
@@ -1086,7 +1086,10 @@ function trophyBadge(trophy) {
  const claws = trophy.tier === 'God Gamer' ? '<span class="trophy-claws"><i></i><i></i><i></i></span>' : '';
  return `<span class="trophy-badge trophy-badge-${role}" aria-hidden="true"><span class="trophy-frame"><img src="${frame}" alt=""></span>${power}${plus}${claws}</span>`;
 }
-function trophyCardContent(t, showHistory = false) { return `${trophyBadge(t)}<div><small>${t.name}</small><strong>${t.tier}</strong><span>${t.score}/${t.max} · ${t.percent.toFixed(0)}%</span>${t.tier==='God Gamer'&&t.isTracker?`<em>${Math.max(TRACKER_WINDOW,t.streak)}-game 4-point streak</em>`:'<em aria-hidden="true" style="visibility:hidden">&nbsp;</em>'}${showHistory ? '<span class="trophy-expand"><span class="history-open-label">History</span><span class="history-close-label">Close history</span></span>' : ''}</div>`; }
+function trophyModeMark(trophy) {
+ return trophy.allPerk ? '<span class="trophy-mode-mark" role="img" aria-label="All-Perk" title="All-Perk"><i></i><i></i><i></i><i></i></span>' : '';
+}
+function trophyCardContent(t, showHistory = false) { return `${trophyBadge(t)}<div><small>${t.name}</small><strong>${t.tier}</strong><span>${t.score}/${t.max} · ${t.percent.toFixed(0)}%</span>${t.tier==='God Gamer'&&t.isTracker?`<em>${Math.max(TRACKER_WINDOW,t.streak)}-game 4-point streak</em>`:'<em aria-hidden="true" style="visibility:hidden">&nbsp;</em>'}${showHistory ? '<span class="trophy-expand"><span class="history-open-label">History</span><span class="history-close-label">Close history</span></span>' : ''}</div>${trophyModeMark(t)}`; }
 function escapeTrophyNote(note) {
  const element = document.createElement('span');
  element.textContent = note;
